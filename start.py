@@ -316,17 +316,55 @@ def seed_demo_data():
   └─────────────┴──────────────┴─────────────────┘
 """)
 
+def _port_open(host="127.0.0.1", port=8000):
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sk:
+        sk.settimeout(0.5)
+        return sk.connect_ex((host, port)) == 0
+
 def start_server():
-    url = "http://127.0.0.1:8000"
+    host, port = "127.0.0.1", 8000
+    url = f"http://{host}:{port}"
+    if _port_open(host, port):
+        err(f"Port {port} is already in use (an old server may still be running).")
+        print(f"   Close the other MIU-EMS window, or run:  netstat -ano | findstr :{port}")
+        print("   then  taskkill /PID <number> /F   and start again.")
+        sys.exit(1)
+
     print(f"""
 {BOLD}🚀 Server starting...{RESET}
    App:   {url}
    Admin: {url}/admin
+   Keep this window OPEN while you use the system.
    Stop   →  Ctrl+C
 """)
-    time.sleep(1)
-    webbrowser.open(url)
-    run(["runserver"])
+    env = {**os.environ, "DJANGO_SETTINGS_MODULE": SETTINGS}
+    proc = subprocess.Popen(
+        [sys.executable, "manage.py", "runserver", f"{host}:{port}"],
+        cwd=BASE_DIR, env=env,
+    )
+    try:
+        # Open the browser only once the server is really accepting connections
+        for _ in range(120):
+            if proc.poll() is not None:
+                err("The server stopped unexpectedly. Read the error above.")
+                sys.exit(proc.returncode or 1)
+            if _port_open(host, port):
+                ok(f"Server is up → opening {url}")
+                webbrowser.open(url)
+                break
+            time.sleep(0.5)
+        proc.wait()
+    except KeyboardInterrupt:
+        print(f"\n{YELLOW}Stopping server...{RESET}")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        ok("Server stopped. Run start.py again to restart it.")
 
 if __name__ == "__main__":
     banner()
